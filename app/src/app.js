@@ -1,6 +1,9 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { store } from "./sync.js";
+import { buildReport, parseRange } from "./report.js";
+import { browseRequests } from "./requests.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,20 +17,64 @@ export function createApp() {
   });
 
   app.get("/ready", (req, res) => {
-    // TODO: answer 200 {"ready": true} once your app can serve six-month reports (level 2).
-    res.status(503).json({ ready: false });
+    const ready = store.dataLoaded && store.current !== null;
+
+    res.status(ready ? 200 : 503).json({ ready });
   });
 
   app.get("/api/requests", (req, res) => {
-    // TODO (level 4): filters, sorting and cursor pagination, see docs/contract.md.
-    res.status(501).json({ error: "not implemented" });
+    // TODO: implement filters, sorting and cursor pagination.
+    try{
+      if (!store.dataLoaded || !store.current) {
+        return res.status(503).json({
+          error: "Data is loading",
+        });
+      }
+
+      return res.json(browseRequests(store.current, req.query));
+    } catch (error) {
+      if (error.status === 400) {
+        return res.status(400).json({
+          error: error.message,
+        });
+      }
+
+      console.error(error);
+
+      return res.status(500).json({
+        error: "Internal server error",
+      });
+    }
   });
 
   app.get("/api/sla-report", (req, res) => {
-    // TODO: implement the response-time report here.
-    // Query params: from=YYYY-MM-DD, to=YYYY-MM-DD.
-    // Use the client in src/helpdesk.js to call the helpdesk API.
-    res.status(501).json({ error: "not implemented" });
+    try {
+      // Validate the requested date range.
+      const { from, to } = parseRange(req.query);
+
+      if (!store.dataLoaded || !store.current) {
+        return res.status(503).json({
+          error: "Data is loading",
+        });
+      }
+
+      // Build the report from synchronized data.
+      const report = buildReport(store.current, from, to);
+
+      return res.json(report);
+    } catch (error) {
+      if (error.status === 400) {
+        return res.status(400).json({
+          error: error.message,
+        });
+      }
+
+      console.error(error);
+
+      return res.status(500).json({
+        error: "Internal server error",
+      });
+    }
   });
 
   return app;

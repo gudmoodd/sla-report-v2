@@ -37,10 +37,114 @@
     <tbody></tbody>
   </table>
 
+  <h2>Browse requests</h2>
+  <p>
+    Uses the From and To dates above.
+    Browse starts a fresh view; Next page keeps the same snapshot.
+  </p>
+
+  <form id="browse-form">
+    <label>
+      Site ID
+      <input type="number" name="site_id" min="1" step="1">
+    </label>
+
+    <label>
+      Responder ID
+      <input type="number" name="responder_id" min="1" step="1">
+    </label>
+
+    <label>
+      Completed late
+      <select name="late">
+        <option value="">All</option>
+        <option value="true">Yes</option>
+        <option value="false">No</option>
+      </select>
+    </label>
+
+    <label>
+      Within target
+      <select name="within_target">
+        <option value="">All</option>
+        <option value="true">Yes</option>
+        <option value="false">No</option>
+      </select>
+    </label>
+
+    <label>
+      Sort
+      <select name="sort">
+        <option value="id">ID ascending</option>
+        <option value="-id">ID descending</option>
+        <option value="response_business_minutes">
+          Response time ascending
+        </option>
+        <option value="-response_business_minutes">
+          Response time descending
+        </option>
+      </select>
+    </label>
+
+    <label>
+      Page size
+      <input
+        type="number"
+        name="limit"
+        value="50"
+        min="1"
+        max="200"
+        step="1"
+        required
+      >
+    </label>
+
+    <button type="submit">Browse</button>
+  </form>
+
+  <p id="browse-status" role="status" aria-live="polite"></p>
+
+  <table id="browse-table" border="1">
+    <thead></thead>
+    <tbody></tbody>
+  </table>
+
+  <button id="next-page" type="button" disabled>
+    Next page
+  </button>
+
   <script>
     const form = document.getElementById("f");
     const status = document.getElementById("status");
-    const button = form.querySelector("button");
+    const reportButton = form.querySelector("button");
+
+    const browseForm = document.getElementById("browse-form");
+    const browseStatus = document.getElementById("browse-status");
+    const browseButton = browseForm.querySelector("button");
+    const nextButton = document.getElementById("next-page");
+
+    const requestColumns = [
+      ["id", "Request ID"],
+      ["site_id", "Site ID"],
+      ["responder_id", "Responder ID"],
+      ["responder", "Responder"],
+      ["response_business_minutes", "Business minutes"],
+      ["within_target", "Within target"],
+      ["completed_late", "Completed late"],
+    ];
+
+    const responderColumns = [
+      ["id", "Responder ID"],
+      ["name", "Name"],
+      ["requests", "Requests"],
+      ["within_target", "Within target"],
+      ["completed_late", "Completed late"],
+    ];
+
+    let browseParams = null;
+    let nextCursor = null;
+    let pageNumber = 0;
+    let browseLoading = false;
 
     function displayValue(value) {
       if (value === null || value === undefined) return "—";
@@ -48,6 +152,12 @@
       if (value === false) return "No";
 
       return String(value);
+    }
+
+    function clearTable(id) {
+      document
+        .querySelector(`#${id} tbody`)
+        .replaceChildren();
     }
 
     function renderTable(id, columns, rows) {
@@ -92,53 +202,62 @@
       table.querySelector("tbody").replaceChildren(fragment);
     }
 
+    function selectedRange() {
+      const values = new FormData(form);
+      const from = values.get("from");
+      const to = values.get("to");
+
+      if (!from || !to) {
+        throw new Error("Select both From and To dates.");
+      }
+
+      if (from > to) {
+        throw new Error("From date must not be after To date.");
+      }
+
+      return { from, to };
+    }
+
+    async function fetchJson(url) {
+      const response = await fetch(url);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          response.status === 503
+            ? "Data is loading. Please try again shortly."
+            : data.error || `Request failed: HTTP ${response.status}`
+        );
+      }
+
+      return data;
+    }
+
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
 
-      const params = new URLSearchParams(new FormData(e.target));
+      let range;
 
-      if (params.get("from") > params.get("to")) {
-        status.textContent =
-          "From date must not be after To date.";
+      try {
+        range = selectedRange();
+      } catch (error) {
+        status.textContent = error.message;
         return;
       }
 
-      button.disabled = true;
+      reportButton.disabled = true;
       status.textContent = "Loading report…";
 
-      document.querySelector("#report tbody").replaceChildren();
-      document.querySelector("#responders tbody").replaceChildren();
+      clearTable("report");
+      clearTable("responders");
 
       try {
-        const res = await fetch("/api/sla-report?" + params);
-        const data = await res.json();
-
-        if (!res.ok) {
-          throw new Error(
-            res.status === 503
-              ? "Data is loading. Please try again shortly."
-              : data.error || "Could not load report."
-          );
-        }
+        const params = new URLSearchParams(range);
+        const data = await fetchJson("/api/sla-report?" + params);
 
         // TODO: render `data` into the table.
-        renderTable("report", [
-          ["id", "Request ID"],
-          ["site_id", "Site ID"],
-          ["responder_id", "Responder ID"],
-          ["responder", "Responder"],
-          ["response_business_minutes", "Business minutes"],
-          ["within_target", "Within target"],
-          ["completed_late", "Completed late"],
-        ], data.requests);
-
-        renderTable("responders", [
-          ["id", "Responder ID"],
-          ["name", "Name"],
-          ["requests", "Requests"],
-          ["within_target", "Within target"],
-          ["completed_late", "Completed late"],
-        ], data.responders);
+        renderTable("report", requestColumns, data.requests);
+        renderTable("responders", responderColumns, data.responders);
 
         const unanswered = data.requests.filter(
           (row) => row.responder_id === null
@@ -152,7 +271,87 @@
       } catch (error) {
         status.textContent = error.message;
       } finally {
-        button.disabled = false;
+        reportButton.disabled = false;
+      }
+    });
+
+    async function loadBrowsePage(cursor) {
+      if (browseLoading) return;
+
+      browseLoading = true;
+      browseButton.disabled = true;
+      nextButton.disabled = true;
+      browseStatus.textContent = "Loading…";
+
+      try {
+        const params = new URLSearchParams(browseParams);
+
+        if (cursor !== null) {
+          params.set("cursor", cursor);
+        }
+
+        const data = await fetchJson("/api/requests?" + params);
+
+        renderTable("browse-table", requestColumns, data.data);
+
+        nextCursor = data.next_cursor;
+        pageNumber++;
+
+        browseStatus.textContent =
+          `${browseParams.get("from")} to ` +
+          `${browseParams.get("to")} · ` +
+          `Page ${pageNumber}: ${data.data.length} requests` +
+          (nextCursor === null ? " · Last page" : "");
+      } catch (error) {
+        browseStatus.textContent = error.message;
+      } finally {
+        browseLoading = false;
+        browseButton.disabled = false;
+        nextButton.disabled = nextCursor === null;
+      }
+    }
+
+    browseForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+
+      if (browseLoading) return;
+
+      const fromInput = form.querySelector('[name="from"]');
+      const toInput = form.querySelector('[name="to"]');
+
+      if (!fromInput.reportValidity() || !toInput.reportValidity()) {
+        return;
+      }
+
+      let range;
+
+      try {
+        range = selectedRange();
+      } catch (error) {
+        browseStatus.textContent = error.message;
+        return;
+      }
+
+      browseParams = new URLSearchParams(range);
+
+      for (const [key, value] of new FormData(browseForm)) {
+        if (value !== "") {
+          browseParams.set(key, value);
+        }
+      }
+
+      // Start a new snapshot for each search.
+      nextCursor = null;
+      pageNumber = 0;
+
+      clearTable("browse-table");
+
+      void loadBrowsePage(null);
+    });
+
+    nextButton.addEventListener("click", () => {
+      if (!browseLoading && nextCursor !== null) {
+        void loadBrowsePage(nextCursor);
       }
     });
   </script>
