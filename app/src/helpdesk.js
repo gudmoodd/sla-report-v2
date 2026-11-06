@@ -1,4 +1,8 @@
 // Minimal helpdesk API client. Extend as needed.
+
+const sleep = (ms) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
 export class HelpdeskClient {
   constructor({
     baseUrl = process.env.HELPDESK_URL || "http://localhost:4010",
@@ -8,22 +12,53 @@ export class HelpdeskClient {
     this.token = token;
   }
 
-  // GET a path (e.g. "/some/endpoint") with optional query params; returns parsed JSON.
+  // GET a path with optional query params; returns parsed JSON.
   async get(pathname, params = {}) {
     const url = new URL(this.baseUrl + pathname);
+
     for (const [key, value] of Object.entries(params)) {
-      url.searchParams.set(key, value);
+      if (value !== undefined && value !== null) {
+        url.searchParams.append(key, value);
+      }
     }
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        Accept: "application/json",
-      },
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      throw new Error(`Helpdesk API GET ${url} failed: ${res.status} ${body}`);
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(20_000),
+      });
+
+      if (response.ok) {
+        return response.json();
+      }
+
+      const retryable =
+        response.status >= 500 || response.status === 429;
+
+      if (retryable && attempt < 5) {
+        const retryAfter = Number(
+          response.headers.get("Retry-After")
+        );
+
+        const delaySeconds =
+          retryAfter > 0 ? retryAfter : 2 ** attempt;
+
+        await response.arrayBuffer();
+        await sleep(delaySeconds * 1000);
+        continue;
+      }
+
+      const error = new Error(
+        `Helpdesk API request failed: ${response.status} ${response.statusText}`
+      );
+
+      error.status = response.status;
+
+      await response.arrayBuffer();
+      throw error;
     }
-    return res.json();
   }
 }
