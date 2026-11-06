@@ -2,28 +2,158 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Response-time report</title>
 </head>
 <body>
   <h1>Response-time report</h1>
+
   <form id="f">
-    <label>From <input type="date" name="from" required></label>
-    <label>To <input type="date" name="to" required></label>
+    <label>
+      From
+      <input type="date" name="from" required>
+    </label>
+
+    <label>
+      To
+      <input type="date" name="to" required>
+    </label>
+
     <button type="submit">Run report</button>
   </form>
-  <p id="status"></p>
+
+  <p>Dates use each site's local timezone. “—” means unavailable.</p>
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <h2>Request details</h2>
   <table id="report" border="1">
     <thead></thead>
     <tbody></tbody>
   </table>
+
+  <h2>Responder summary</h2>
+  <table id="responders" border="1">
+    <thead></thead>
+    <tbody></tbody>
+  </table>
+
   <script>
-    document.getElementById("f").addEventListener("submit", async (e) => {
+    const form = document.getElementById("f");
+    const status = document.getElementById("status");
+    const button = form.querySelector("button");
+
+    function displayValue(value) {
+      if (value === null || value === undefined) return "—";
+      if (value === true) return "Yes";
+      if (value === false) return "No";
+
+      return String(value);
+    }
+
+    function renderTable(id, columns, rows) {
+      const table = document.getElementById(id);
+      const header = document.createElement("tr");
+
+      for (const [, label] of columns) {
+        const th = document.createElement("th");
+        th.scope = "col";
+        th.textContent = label;
+        header.appendChild(th);
+      }
+
+      table.querySelector("thead").replaceChildren(header);
+
+      // Build rows before updating the table.
+      const fragment = document.createDocumentFragment();
+
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+
+        for (const [key] of columns) {
+          const td = document.createElement("td");
+          td.textContent = displayValue(row[key]);
+          tr.appendChild(td);
+        }
+
+        fragment.appendChild(tr);
+      }
+
+      if (rows.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+
+        td.colSpan = columns.length;
+        td.textContent = "No results";
+
+        tr.appendChild(td);
+        fragment.appendChild(tr);
+      }
+
+      table.querySelector("tbody").replaceChildren(fragment);
+    }
+
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
+
       const params = new URLSearchParams(new FormData(e.target));
-      const res = await fetch("/api/sla-report?" + params);
-      const data = await res.json();
-      // TODO: render `data` into the table.
-      document.getElementById("status").textContent = res.status + " " + JSON.stringify(data);
+
+      if (params.get("from") > params.get("to")) {
+        status.textContent =
+          "From date must not be after To date.";
+        return;
+      }
+
+      button.disabled = true;
+      status.textContent = "Loading report…";
+
+      document.querySelector("#report tbody").replaceChildren();
+      document.querySelector("#responders tbody").replaceChildren();
+
+      try {
+        const res = await fetch("/api/sla-report?" + params);
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(
+            res.status === 503
+              ? "Data is loading. Please try again shortly."
+              : data.error || "Could not load report."
+          );
+        }
+
+        // TODO: render `data` into the table.
+        renderTable("report", [
+          ["id", "Request ID"],
+          ["site_id", "Site ID"],
+          ["responder_id", "Responder ID"],
+          ["responder", "Responder"],
+          ["response_business_minutes", "Business minutes"],
+          ["within_target", "Within target"],
+          ["completed_late", "Completed late"],
+        ], data.requests);
+
+        renderTable("responders", [
+          ["id", "Responder ID"],
+          ["name", "Name"],
+          ["requests", "Requests"],
+          ["within_target", "Within target"],
+          ["completed_late", "Completed late"],
+        ], data.responders);
+
+        const unanswered = data.requests.filter(
+          (row) => row.responder_id === null
+        ).length;
+
+        status.textContent =
+          `${data.from} to ${data.to}: ` +
+          `${data.requests.length} requests, ` +
+          `${data.responders.length} responders, ` +
+          `${unanswered} without a response.`;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
     });
   </script>
 </body>
