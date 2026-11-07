@@ -100,6 +100,9 @@
     </label>
 
     <button type="submit">Browse</button>
+    <button id="download-csv" type="button">
+      Download CSV
+    </button>
   </form>
 
   <p id="browse-status" role="status" aria-live="polite"></p>
@@ -354,6 +357,59 @@
         void loadBrowsePage(nextCursor);
       }
     });
+    const csvButton = document.getElementById("download-csv");
+
+csvButton.addEventListener("click", async () => {
+  if (!form.reportValidity() || !browseForm.reportValidity()) {
+    return;
+  }
+
+  csvButton.disabled = true;
+  browseStatus.textContent = "Preparing CSV…";
+
+  try {
+    // Use the current range and browse controls.
+    const range = selectedRange();
+    const params = new URLSearchParams(range);
+
+    for (const [key, value] of new FormData(browseForm)) {
+      if (
+        value !== "" &&
+        key !== "limit" &&
+        key !== "cursor"
+      ) {
+        params.set(key, value);
+      }
+    }
+
+    const response = await fetch("/api/requests.csv?" + params);
+
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || "Could not export CSV.");
+    }
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `requests-${range.from}-${range.to}.csv`;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+    browseStatus.textContent =
+      "CSV downloaded using the current filters and sort.";
+  } catch (error) {
+    browseStatus.textContent = error.message;
+  } finally {
+    csvButton.disabled = false;
+  }
+});
   </script>
 </body>
 </html>

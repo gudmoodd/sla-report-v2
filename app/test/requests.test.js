@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequestBrowser } from "../src/requests.js";
+import { createRequestBrowser, exportRequestsCsv } from "../src/requests.js";
 
 const query = {
   from: "2026-10-01",
@@ -114,4 +114,73 @@ test("rejects invalid parameters and unknown cursors", () => {
       (error) => error.status === 400
     );
   }
+});
+
+test("CSV exports all matching rows and ignores pagination", () => {
+  const rows = Array.from({ length: 205 }, (_, index) => ({
+    id: index + 1,
+    site_id: 11,
+    responder_id: 304,
+    responder: "Benjamin Tan",
+    response_business_minutes: 20,
+    within_target: true,
+    completed_late: false,
+  }));
+
+  rows.push({
+    ...rows[0],
+    id: 999,
+    site_id: 12,
+  });
+
+  const csv = exportRequestsCsv({}, {
+    ...query,
+    site_id: "11",
+    sort: "-id",
+    limit: "invalid",
+    cursor: "not-issued",
+  }, () => ({ requests: rows }));
+
+  const lines = csv.trimEnd().split("\r\n");
+
+  assert.equal(lines.length, 206);
+  assert.equal(lines[1].split(",")[0], "205");
+  assert.equal(lines.at(-1).split(",")[0], "1");
+
+  assert.equal(
+    lines[0],
+    "id,site_id,responder_id,responder," +
+    "response_business_minutes,within_target,completed_late"
+  );
+});
+
+test("CSV escapes names and preserves booleans and nulls", () => {
+  const csv = exportRequestsCsv({}, query, () => ({
+    requests: [
+      {
+        id: 1,
+        site_id: 11,
+        responder_id: 304,
+        responder: 'Tan, "Ben"',
+        response_business_minutes: 0,
+        within_target: false,
+        completed_late: null,
+      },
+      {
+        id: 2,
+        site_id: 11,
+        responder_id: null,
+        responder: null,
+        response_business_minutes: null,
+        within_target: null,
+        completed_late: null,
+      },
+    ],
+  }));
+
+  assert.ok(
+    csv.includes('1,11,304,"Tan, ""Ben""",0,false,\r\n')
+  );
+
+  assert.ok(csv.includes("2,11,,,,,\r\n"));
 });

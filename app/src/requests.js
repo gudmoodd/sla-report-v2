@@ -149,3 +149,64 @@ export function createRequestBrowser(makeReport = buildReport) {
 }
 
 export const browseRequests = createRequestBrowser();
+
+const CSV_COLUMNS = [
+  "id",
+  "site_id",
+  "responder_id",
+  "responder",
+  "response_business_minutes",
+  "within_target",
+  "completed_late",
+];
+
+function csvCell(value) {
+  if (value === null || value === undefined) return "";
+
+  const text = String(value);
+
+  // Escape commas, quotes and line breaks.
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  return text;
+}
+
+export function exportRequestsCsv(
+  snapshot,
+  query,
+  makeReport = buildReport
+) {
+  // Ignore client pagination parameters.
+  const params = {
+    ...query,
+    limit: "200",
+  };
+
+  delete params.cursor;
+
+  // Use a private browsing session for this export.
+  const readPage = createRequestBrowser(makeReport);
+  const lines = [CSV_COLUMNS.join(",")];
+
+  let cursor = null;
+
+  do {
+    if (cursor !== null) {
+      params.cursor = cursor;
+    }
+
+    const page = readPage(snapshot, params);
+
+    for (const row of page.data) {
+      lines.push(
+        CSV_COLUMNS.map((column) => csvCell(row[column])).join(",")
+      );
+    }
+
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+
+  return lines.join("\r\n") + "\r\n";
+}

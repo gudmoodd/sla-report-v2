@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { store } from "./sync.js";
 import { buildReport, parseRange } from "./report.js";
-import { browseRequests } from "./requests.js";
+import { browseRequests, exportRequestsCsv } from "./requests.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -76,6 +76,37 @@ export function createApp() {
       });
     }
   });
+
+  app.get("/api/requests.csv", (req, res) => {
+  try {
+    if (!store.dataLoaded || !store.current) {
+      return res.status(503).json({
+        error: "Data is loading",
+      });
+    }
+
+    const csv = exportRequestsCsv(store.current, req.query);
+
+    res.set({
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="requests.csv"',
+    });
+
+    return res.send(csv);
+  } catch (error) {
+    if (error.status === 400) {
+      return res.status(400).json({
+        error: error.message,
+      });
+    }
+
+    console.error(error);
+
+    return res.status(500).json({
+      error: "Internal server error",
+    });
+  }
+});
 
   return app;
 }
